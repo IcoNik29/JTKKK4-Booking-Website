@@ -79,6 +79,9 @@
   @media print { header, button, #rosterBar, .error { display:none !important; } .box { box-shadow:none; animation:none; } }
   .logo { display:block; width:86px; height:auto; margin:0 auto 12px; filter:drop-shadow(0 6px 12px rgba(0,0,0,.3)); animation:pop .7s var(--ease) both; }
   @media print { .logo { display:none; } }
+  .contact { line-height:2.4; }
+  .contact a { display:inline-block; margin-right:8px; padding:0 18px; border-radius:999px; border:1.5px solid var(--line); text-decoration:none; }
+  .contact a.wa { background:#15803d; border-color:#15803d; color:#fff; }
 </style>
 </head>
 <body>
@@ -96,6 +99,9 @@
     <div class="box" id="rulesBox" hidden>
       <strong id="venueName"></strong>
       <p id="rules"></p>
+      <p class="contact" id="contact" hidden>Person in charge: <strong id="picName"></strong><br>
+        <a class="wa" id="waLink" target="_blank" rel="noopener"></a>
+        <a id="callLink">Call</a></p>
       <label class="check"><input type="checkbox" id="agree"> I have read and agree to these venue rules</label>
       <div class="row"><span></span><button class="primary" id="to2" disabled>Proceed</button></div>
     </div>
@@ -193,6 +199,18 @@ function icon(name) {
   return found ? found[1] : '🚪';
 }
 
+// Malaysian numbers: 019... becomes 6019... for WhatsApp
+const intl = phone => phone.replace(/\D/g, '').replace(/^0/, '60');
+
+function showContact(pic) {
+  $('contact').hidden = !pic;
+  if (!pic) return;
+  $('picName').textContent = pic.name;
+  $('waLink').textContent = 'WhatsApp ' + pic.phone;
+  $('waLink').href = 'https://wa.me/' + intl(pic.phone);
+  $('callLink').href = 'tel:+' + intl(pic.phone);
+}
+
 function drawVenues(filter) {
   $('venues').classList.add('enter');
   $('venues').replaceChildren(...facilities
@@ -207,6 +225,7 @@ function drawVenues(filter) {
         state.venue = f;
         $('venueName').textContent = f.name + ' · ' + f.committee;
         $('rules').textContent = f.rules;
+        showContact(f.pic);
         $('agree').checked = false;
         $('to2').disabled = true;
         $('rulesBox').hidden = false;
