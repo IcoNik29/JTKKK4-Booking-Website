@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JKP Dashboard</title>
+<style>
+  :root { --main:#1f4e8c; --bg:#f4f6fa; --line:#d8dee9; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:#1d2433; }
+  header { background:var(--main); color:#fff; padding:20px; text-align:center; }
+  header h1 { margin:0; font-size:1.4rem; }
+  main { max-width:620px; margin:0 auto; padding:16px; }
+  .steps { display:flex; gap:6px; margin-bottom:16px; font-size:.85rem; }
+  .steps span { flex:1; padding:6px; text-align:center; border-bottom:3px solid var(--line); }
+  .steps span.on { border-color:var(--main); font-weight:700; }
+  button { font:inherit; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; cursor:pointer; }
+  button.primary, button.sel { background:var(--main); border-color:var(--main); color:#fff; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; margin:12px 0; }
+  label { display:block; margin:12px 0 4px; font-weight:600; font-size:.9rem; }
+  input, select, textarea { font:inherit; width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .box { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin:12px 0; }
+  .check { display:flex; gap:8px; align-items:center; font-weight:400; }
+  .check input { width:auto; }
+  .row { display:flex; justify-content:space-between; margin-top:16px; }
+  .error { color:#b00020; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><h1>JKP Dashboard</h1><div id="who"></div></header>
+<main>
+  <p class="error" id="error" role="alert"></p>
+  <form id="login" class="box">
+    <label for="code">Access code</label><input id="code" type="password" required autocomplete="current-password">
+    <div class="row"><span></span><button class="primary">Log in</button></div>
+  </form>
+
+  <div id="app" hidden>
+    <button data-view="Pending" class="sel">Pending</button>
+    <button data-view="Roster">Daily roster</button>
+    <button data-view="All">All upcoming</button>
+    <button data-view="Direct">Direct booking</button>
+    <button id="refresh">Refresh</button>
+    <button id="logout">Log out</button>
+
+    <div id="rosterBar" hidden>
+      <label for="day">Date</label><input type="date" id="day">
+      <p><button onclick="print()">Print</button></p>
+    </div>
+    <div id="list"></div>
+
+    <form id="direct" class="box" hidden>
+      <label for="facility">Facility</label><select id="facility"></select>
+      <label for="date">Date</label><input type="date" id="date" required>
+      <label for="start">From</label><select id="start"></select>
+      <label for="end">To</label><select id="end"></select>
+      <label for="name">Booked for</label><input id="name" required>
+      <label for="purpose">Purpose</label><input id="purpose" required>
+      <label for="email">Email (optional)</label><input id="email" type="email">
+      <div class="row"><span></span><button class="primary" id="create">Create approved booking</button></div>
+    </form>
+  </div>
+</main>
+
+<script src="config.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let code = sessionStorage.getItem('jkpCode') || '';
+let bookings = [], view = 'Pending';
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
+
+async function api(data) {
+  if (!API_URL) throw new Error('Set API_URL in config.js first.');
+  return (await fetch(API_URL, { method: 'POST', body: JSON.stringify({ ...data, code }) })).json();
+}
+
+// Disables buttons while talking to the server, and shows any error
+async function run(task) {
+  $('error').textContent = '';
+  const buttons = () => document.querySelectorAll('button');
+  buttons().forEach(b => b.disabled = true);
+  try { await task(); }
+  catch (err) { $('error').textContent = err.message || 'Something went wrong.'; scrollTo(0, 0); }
+  buttons().forEach(b => b.disabled = false);
+}
+
+async function load() {
+  const res = await api({ action: 'list' });
+  if (!res.ok) throw new Error(res.error);
+  sessionStorage.setItem('jkpCode', code);
+  bookings = res.bookings.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
+  $('who').textContent = 'Signed in as ' + res.admin;
+  $('login').hidden = true;
+  $('app').hidden = false;
+  draw();
+}
+
+function el(tag, text) {
+  const e = document.createElement(tag);
+  e.textContent = text;   // textContent, so typed-in text can never run as code
+  return e;
+}
+
+function draw() {
+  $('direct').hidden = view !== 'Direct';
+  $('rosterBar').hidden = view !== 'Roster';
+  $('list').hidden = view === 'Direct';
+  const shown = bookings.filter(b =>
+    view === 'Pending' ? b.status === 'Pending' :
+    view === 'Roster' ? b.status === 'Approved' && b.date === $('day').value : true);
+  $('list').replaceChildren(...shown.map(card));
+  if (!shown.length) $('list').append(el('p', 'Nothing here.'));
+}
+
+function card(b) {
+  const box = el('div', '');
+  box.className = 'box';
+  box.append(el('strong', `${b.facility} · ${b.date} · ${b.start}:00 – ${b.end}:00`),
+    el('p', `${b.status} · ${b.id}`),
+    el('p', [b.name, b.matric, b.phone, b.email, b.org].filter(Boolean).join(' · ')),
+    el('p', [b.purpose, b.notes].filter(Boolean).join(' · ')));
+  const actions = { Pending: [['Approve', 'Approved'], ['Reject', 'Rejected']],
+    Approved: [['Cancel booking', 'Cancelled']] }[b.status] || [];
+  actions.forEach(([label, status]) => {
+    const btn = el('button', label);
+    btn.onclick = () => {
+      if (status !== 'Approved' && !confirm(label + ' ' + b.id + '?')) return;
+      run(async () => {
+        const res = await api({ action: 'status', id: b.id, status });
+        if (!res.ok) throw new Error(res.error);
+        await load();
+        if (res.warning) $('error').textContent = res.warning;
+      });
+    };
+    box.append(btn, ' ');
+  });
+  return box;
+}
+
+async function loadFacilities() {
+  const res = await (await fetch(API_URL + '?action=config')).json();
+  $('facility').replaceChildren(...res.facilities.map(f => new Option(f.name)));
+  $('start').replaceChildren(); $('end').replaceChildren();
+  for (let h = res.settings.OpenHour; h < res.settings.CloseHour; h++) {
+    $('start').append(new Option(h + ':00', h));
+    $('end').append(new Option(h + 1 + ':00', h + 1));
+  }
+}
+
+$('login').onsubmit = e => {
+  e.preventDefault();
+  code = $('code').value.trim();
+  run(async () => { await load(); await loadFacilities(); });
+};
+$('refresh').onclick = () => run(load);
+$('logout').onclick = () => { sessionStorage.removeItem('jkpCode'); location.reload(); };
+$('day').value = $('date').min = today();
+$('day').onchange = draw;
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
+  view = b.dataset.view;
+  document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('sel', x === b));
+  draw();
+});
+
+$('direct').onsubmit = e => {
+  e.preventDefault();
+  const data = { action: 'override' };
+  ['facility', 'date', 'start', 'end', 'name', 'purpose', 'email'].forEach(k => data[k] = $(k).value.trim());
+  run(async () => {
+    let res = await api(data);
+    if (res.clash && confirm(res.error + '. Cancel those and book anyway?'))
+      res = await api({ ...data, override: true });
+    if (!res.ok) throw new Error(res.error);
+    $('direct').reset();
+    $('date').min = today();
+    await load();
+    $('error').textContent = res.warning || '';
+    alert('Booked: ' + res.id);
+  });
+};
+
+if (code) run(async () => { await load(); await loadFacilities(); });
+</script>
+</body>
+</html>

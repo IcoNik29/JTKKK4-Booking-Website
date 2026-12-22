@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>College Facility Booking</title>
+<style>
+  :root { --main:#1f4e8c; --bg:#f4f6fa; --line:#d8dee9; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:#1d2433; }
+  header { background:var(--main); color:#fff; padding:20px; text-align:center; }
+  header h1 { margin:0; font-size:1.4rem; }
+  main { max-width:620px; margin:0 auto; padding:16px; }
+  .steps { display:flex; gap:6px; margin-bottom:16px; font-size:.85rem; }
+  .steps span { flex:1; padding:6px; text-align:center; border-bottom:3px solid var(--line); }
+  .steps span.on { border-color:var(--main); font-weight:700; }
+  button { font:inherit; padding:10px 14px; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; cursor:pointer; }
+  button.primary, button.sel { background:var(--main); border-color:var(--main); color:#fff; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; margin:12px 0; }
+  label { display:block; margin:12px 0 4px; font-weight:600; font-size:.9rem; }
+  input, select, textarea { font:inherit; width:100%; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .box { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; margin:12px 0; }
+  .check { display:flex; gap:8px; align-items:center; font-weight:400; }
+  .check input { width:auto; }
+  .row { display:flex; justify-content:space-between; margin-top:16px; }
+  .error { color:#b00020; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header><h1>College Facility Booking</h1><div id="demo" hidden>Demo mode: nothing is saved</div></header>
+<main>
+  <div class="steps"><span>1. Venue</span><span>2. Date &amp; time</span><span>3. Your details</span></div>
+  <p class="error" id="error" role="alert"></p>
+
+  <section id="s1">
+    <button data-filter="All" class="sel">All</button>
+    <button data-filter="Sports">Sports</button>
+    <button data-filter="Rooms">Rooms</button>
+    <div class="grid" id="venues">Loading venues…</div>
+    <div class="box" id="rulesBox" hidden>
+      <strong id="venueName"></strong>
+      <p id="rules"></p>
+      <label class="check"><input type="checkbox" id="agree"> I have read and agree to these venue rules</label>
+      <div class="row"><span></span><button class="primary" id="to2" disabled>Proceed</button></div>
+    </div>
+  </section>
+
+  <section id="s2" hidden>
+    <label for="type">Booking type</label>
+    <select id="type"></select>
+    <label for="date">Date</label>
+    <input type="date" id="date">
+    <label>Time (tap one or more hours in a row)</label>
+    <div class="grid" id="slots">Pick a date first.</div>
+    <div class="row"><button data-go="1">Back</button><button class="primary" id="to3" disabled>Next</button></div>
+  </section>
+
+  <section id="s3" hidden>
+    <div class="box" id="summary"></div>
+    <form id="form">
+      <label for="name">Full name</label><input id="name" required>
+      <label for="matric">Matric number</label><input id="matric" required>
+      <label for="email">Email</label><input id="email" type="email" required>
+      <label for="phone">Phone number</label><input id="phone" type="tel" required>
+      <label for="org">Organisation / bureau</label><input id="org">
+      <label for="purpose">Purpose of booking</label><input id="purpose" required>
+      <label for="notes">Additional notes (optional)</label><textarea id="notes" rows="3"></textarea>
+      <div class="row"><button type="button" data-go="2">Back</button><button class="primary" id="submit">Submit booking</button></div>
+    </form>
+  </section>
+
+  <section id="done" hidden>
+    <div class="box">
+      <h2>Pending approval</h2>
+      <p>Your booking ID: <strong id="bid"></strong></p>
+      <p id="doneSummary"></p>
+      <p>We'll email you once it's approved or rejected.</p>
+      <button class="primary" onclick="location.reload()">Make another booking</button>
+    </div>
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script>
+// Real values come from the Settings tab; these are only for demo mode.
+let settings = { OpenHour: 8, CloseHour: 23, MaxHoursPerBooking: 3, DailyHourCap: 3,
+  MaxDaysAhead: 60, NoticeDaysPersonal: 2, NoticeDaysActivity: 1 };
+const TYPES = ['Personal recreation', 'College activity'];
+
+const $ = id => document.getElementById(id);
+const state = { venue: null, hours: [] };
+let facilities = [], slotRequest = 0;
+
+const DEMO = [
+  ['Badminton Court','Sports'], ['Futsal Court','Sports'], ['Gym','Sports'],
+  ['Ballroom','Rooms'], ['Meeting Room','Rooms'], ['Band Room','Rooms']
+].map(([name, category]) => ({ name, category, rules: 'Clean up after use and report any damage.' }));
+
+async function apiGet(params) {
+  if (!API_URL) return params.action === 'config' ? { ok: true, facilities: DEMO, settings } : { ok: true, taken: [12, 13, 20] };
+  const res = await (await fetch(API_URL + '?' + new URLSearchParams(params))).json();
+  if (!res.ok) throw new Error(res.error);
+  return res;
+}
+
+function show(step) {
+  $('error').textContent = '';
+  ['s1','s2','s3','done'].forEach(id => $(id).hidden = id !== (step === 4 ? 'done' : 's' + step));
+  document.querySelectorAll('.steps span').forEach((s, i) => s.classList.toggle('on', i === step - 1));
+}
+
+function drawVenues(filter) {
+  $('venues').replaceChildren(...facilities
+    .filter(f => filter === 'All' || f.category === filter)
+    .map(f => {
+      const b = document.createElement('button');
+      b.textContent = f.name;
+      if (state.venue === f) b.className = 'sel';
+      b.onclick = () => {
+        state.venue = f;
+        $('venueName').textContent = f.name + ' rules';
+        $('rules').textContent = f.rules;
+        $('agree').checked = false;
+        $('to2').disabled = true;
+        $('rulesBox').hidden = false;
+        drawVenues(filter);
+      };
+      return b;
+    }));
+}
+
+// Date in Malaysia time, n days from today, as yyyy-mm-dd
+function dayFromToday(n) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' })
+    .format(new Date(Date.now() + n * 86400000));
+}
+
+function setDateLimits() {
+  $('date').min = dayFromToday($('type').value === TYPES[0] ? settings.NoticeDaysPersonal : settings.NoticeDaysActivity);
+  $('date').max = dayFromToday(settings.MaxDaysAhead);
+}
+
+async function loadSlots() {
+  const request = ++slotRequest;
+  state.hours = [];
+  $('to3').disabled = true;
+  const date = $('date').value;
+  if (!date) { $('slots').textContent = 'Pick a date first.'; return; }
+  if (date < $('date').min || date > $('date').max) {
+    $('slots').textContent = 'Choose a date from ' + $('date').min + ' to ' + $('date').max + '.';
+    return;
+  }
+  $('slots').textContent = 'Checking availability…';
+  try {
+    const { taken } = await apiGet({ action: 'slots', facility: state.venue.name, date });
+    if (request !== slotRequest) return;   // a newer choice replaced this one
+    $('slots').replaceChildren();
+    for (let h = settings.OpenHour; h < settings.CloseHour; h++) {
+      const b = document.createElement('button');
+      b.textContent = h + ':00 – ' + (h + 1) + ':00';
+      b.dataset.hour = h;
+      b.disabled = taken.includes(h);
+      b.onclick = () => pickHour(h);
+      $('slots').append(b);
+    }
+  } catch (err) {
+    $('slots').textContent = 'Could not load times. Choose the date again.';
+  }
+}
+
+// Selection is always one unbroken block of at most the allowed hours
+function pickHour(h) {
+  const hrs = state.hours;
+  if (hrs.includes(h)) state.hours = [];
+  else if (hrs.length && hrs.length < Math.min(settings.MaxHoursPerBooking, settings.DailyHourCap) && (h === hrs[0] - 1 || h === hrs.at(-1) + 1))
+    state.hours = [...hrs, h].sort((a, b) => a - b);
+  else state.hours = [h];
+  document.querySelectorAll('#slots button').forEach(b =>
+    b.classList.toggle('sel', state.hours.includes(+b.dataset.hour)));
+  $('to3').disabled = !state.hours.length;
+}
+
+const summary = () => `${state.venue.name} · ${$('date').value} · ${state.hours[0]}:00 – ${state.hours.at(-1) + 1}:00`;
+
+document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('[data-filter]').forEach(x => x.classList.toggle('sel', x === b));
+  drawVenues(b.dataset.filter);
+});
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(+b.dataset.go));
+$('agree').onchange = () => $('to2').disabled = !$('agree').checked;
+$('to2').onclick = () => { show(2); loadSlots(); };
+$('to3').onclick = () => { $('summary').textContent = summary(); show(3); };
+$('type').append(...TYPES.map(t => new Option(t)));
+$('type').onchange = () => { setDateLimits(); loadSlots(); };
+$('date').onchange = loadSlots;
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  $('error').textContent = '';
+  $('submit').disabled = true;
+  $('submit').textContent = 'Submitting…';
+  const data = { action: 'book', facility: state.venue.name, date: $('date').value, type: $('type').value,
+    start: state.hours[0], end: state.hours.at(-1) + 1 };
+  ['name','matric','email','phone','org','purpose','notes'].forEach(k => data[k] = $(k).value.trim());
+  try {
+    // Sent as plain text on purpose: Apps Script can't answer a CORS preflight
+    const res = API_URL
+      ? await (await fetch(API_URL, { method: 'POST', body: JSON.stringify(data) })).json()
+      : { ok: true, id: 'BK-DEMO' };
+    if (!res.ok) throw new Error(res.error);
+    $('bid').textContent = res.id;
+    $('doneSummary').textContent = summary();
+    show(4);
+  } catch (err) {
+    $('error').textContent = err.message || 'Could not submit. Please try again.';
+    window.scrollTo(0, 0);
+  }
+  $('submit').disabled = false;
+  $('submit').textContent = 'Submit booking';
+};
+
+show(1);
+$('demo').hidden = !!API_URL;
+apiGet({ action: 'config' })
+  .then(r => { facilities = r.facilities; settings = r.settings; setDateLimits(); drawVenues('All'); })
+  .catch(() => { $('venues').textContent = 'Could not load venues. Refresh the page.'; });
+</script>
+</body>
+</html>
