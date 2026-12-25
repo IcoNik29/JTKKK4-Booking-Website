@@ -69,6 +69,24 @@
   @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
   @media print { header, button, #rosterBar, .error { display:none !important; } .box { box-shadow:none; animation:none; } }
   main { margin-top:18px; }
+  .booking { border-left:5px solid #e0a800; padding:0; overflow:hidden; }
+  .booking.approved { border-left-color:#10b981; } .booking.rejected, .booking.cancelled { border-left-color:#e11d48; }
+  .head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:16px 18px; background:#f3f9fe; border-bottom:1px solid var(--line); }
+  .head strong { font-size:1.05rem; } .head p { margin:2px 0; font-weight:600; color:var(--main); font-size:.9rem; }
+  .head small { color:var(--soft); font-family:ui-monospace,monospace; }
+  .booking small { font-size:.72rem; }
+  .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px 18px; padding:16px 18px; }
+  .field { min-width:0; overflow-wrap:anywhere; }
+  .field small, .heading, .reason small { display:block; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--soft); }
+  .field span, .field a { font-weight:600; font-size:.92rem; }
+  .heading { padding:0 18px; }
+  .items { list-style:none; margin:6px 18px 16px; padding:0 14px; border:1px solid var(--line); border-radius:10px; }
+  .items li { display:flex; justify-content:space-between; gap:12px; padding:9px 0; font-size:.9rem; }
+  .items li + li { border-top:1px solid var(--line); } .items b { white-space:nowrap; color:var(--main); }
+  .reason { margin:0 18px 16px; padding:11px 14px; background:#fff1f3; border-radius:10px; overflow-wrap:anywhere; }
+  .actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; padding:12px 18px; border-top:1px solid var(--line); }
+  .booking form { padding:0 18px 16px; }
+  .badge { white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -160,14 +178,6 @@ function draw() {
   if (!shown.length) $('list').append(el('p', 'Nothing here.'));
 }
 
-function badge(b) {
-  const p = el('p', '');
-  const tag = el('span', b.status);
-  tag.className = 'badge ' + b.status;
-  p.append(tag, ' ' + b.id);
-  return p;
-}
-
 function send(id, status, reason) {
   run(async () => {
     const res = await api({ action: 'status', id, status, reason });
@@ -209,15 +219,62 @@ function clearFromList(ids) {
 
 const fmt = h => String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.round(h % 1 * 60)).padStart(2, '0');
 
+// A label with its value. Returns '' (nothing) when there is no value.
+function field(label, value, href) {
+  if (!value) return '';
+  const row = el('div', ''), v = el(href ? 'a' : 'span', value);
+  if (href) v.href = href;
+  row.className = 'field';
+  row.append(el('small', label), v);
+  return row;
+}
+
 function card(b) {
   const box = el('div', '');
-  box.className = 'box';
-  box.append(el('strong', `${b.facility} · ${b.date} · ${fmt(b.start)} – ${fmt(b.end)}`),
-    badge(b),
-    el('p', [b.name, b.matric, b.phone, b.email, b.org].filter(Boolean).join(' · ')),
-    el('p', [b.purpose, b.notes].filter(Boolean).join(' · ')));
-  if (b.items) box.append(el('p', 'Items: ' + b.items));
-  if (b.status === 'Rejected' && b.reason) box.append(el('p', 'Reason for rejection: ' + b.reason));
+  box.className = 'box booking ' + b.status.toLowerCase();
+
+  const head = el('div', ''), title = el('div', ''), tag = el('span', b.status);
+  head.className = 'head';
+  tag.className = 'badge ' + b.status;
+  const day = new Date(b.date + 'T00:00:00').toLocaleDateString('en-GB',
+    { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+  const when = el('p', `${day}  ·  ${fmt(b.start)} – ${fmt(b.end)}`);
+  when.className = 'when';
+  title.append(el('strong', b.facility), when, el('small', b.id));
+  head.append(title, tag);
+
+  const who = el('div', '');
+  who.className = 'fields';
+  who.append(field('Name', b.name), field('Matric', b.matric),
+    field('Phone', b.phone, 'https://wa.me/' + b.phone.replace(/\D/g, '').replace(/^0/, '60')),
+    field('Email', b.email, 'mailto:' + encodeURIComponent(b.email).replace('%40', '@')),
+    field('Organisation', b.org), field('Purpose', b.purpose), field('Notes', b.notes));
+  box.append(head, who);
+
+  if (b.items) {
+    const list = el('ul', '');
+    list.className = 'items';
+    // Teknikal loans are saved as "Name x2; Name x1". Store Sukan text is shown as typed.
+    b.items.split(/; |\n/).filter(Boolean).forEach(part => {
+      const m = part.match(/^(.*) x(\d+)$/), li = el('li', '');
+      li.append(el('span', m ? m[1] : part));
+      if (m) li.append(el('b', '× ' + m[2]));
+      list.append(li);
+    });
+    const heading = el('small', 'Items requested');
+    heading.className = 'heading';
+    box.append(heading, list);
+  }
+
+  if (b.status === 'Rejected' && b.reason) {
+    const why = el('div', '');
+    why.className = 'reason';
+    why.append(el('small', 'Reason for rejection'), el('span', b.reason));
+    box.append(why);
+  }
+
+  const bar = el('div', '');
+  bar.className = 'actions';
   const actions = { Pending: [['Approve', 'Approved'], ['Reject', 'Rejected']],
     Approved: [['Cancel booking', 'Cancelled']] }[b.status] || [];
   actions.forEach(([label, status]) => {
@@ -228,14 +285,15 @@ function card(b) {
       if (status === 'Cancelled' && !confirm(label + ' ' + b.id + '?')) return;
       send(b.id, status);
     };
-    box.append(btn, ' ');
+    bar.append(btn);
   });
   if (isDone(b)) {
     const bin = el('button', 'Clear');
     bin.className = 'danger';
     bin.onclick = () => clearFromList([b.id]);
-    box.append(bin);
+    bar.append(bin);
   }
+  box.append(bar);
   return box;
 }
 
