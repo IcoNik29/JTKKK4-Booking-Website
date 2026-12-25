@@ -92,6 +92,7 @@
       <label for="day">Date</label><input type="date" id="day">
       <p><button onclick="print()">Print</button></p>
     </div>
+    <p><button id="clearAll" class="danger" hidden>Clear all rejected and cancelled</button></p>
     <div id="list"></div>
 
     <form id="direct" class="box" hidden>
@@ -155,6 +156,7 @@ function draw() {
     view === 'Pending' ? b.status === 'Pending' :
     view === 'Roster' ? b.status === 'Approved' && b.date === $('day').value : true);
   $('list').replaceChildren(...shown.map(card));
+  $('clearAll').hidden = view === 'Direct' || view === 'Roster' || !shown.some(isDone);
   if (!shown.length) $('list').append(el('p', 'Nothing here.'));
 }
 
@@ -195,10 +197,22 @@ function askReason(box, b) {
   text.focus();
 }
 
+const isDone = b => b.status === 'Rejected' || b.status === 'Cancelled';
+
+function clearFromList(ids) {
+  run(async () => {
+    const res = await api({ action: 'clear', ids });
+    if (!res.ok) throw new Error(res.error);
+    await load();
+  });
+}
+
+const fmt = h => String(Math.floor(h)).padStart(2, '0') + ':' + String(Math.round(h % 1 * 60)).padStart(2, '0');
+
 function card(b) {
   const box = el('div', '');
   box.className = 'box';
-  box.append(el('strong', `${b.facility} · ${b.date} · ${b.start}:00 – ${b.end}:00`),
+  box.append(el('strong', `${b.facility} · ${b.date} · ${fmt(b.start)} – ${fmt(b.end)}`),
     badge(b),
     el('p', [b.name, b.matric, b.phone, b.email, b.org].filter(Boolean).join(' · ')),
     el('p', [b.purpose, b.notes].filter(Boolean).join(' · ')));
@@ -216,6 +230,12 @@ function card(b) {
     };
     box.append(btn, ' ');
   });
+  if (isDone(b)) {
+    const bin = el('button', 'Clear');
+    bin.className = 'danger';
+    bin.onclick = () => clearFromList([b.id]);
+    box.append(bin);
+  }
   return box;
 }
 
@@ -234,6 +254,10 @@ $('login').onsubmit = e => {
   run(async () => { await load(); await loadFacilities(); });
 };
 $('refresh').onclick = () => run(load);
+$('clearAll').onclick = () => {
+  const ids = bookings.filter(isDone).map(b => b.id);
+  if (confirm('Clear ' + ids.length + ' rejected or cancelled bookings from the dashboard?')) clearFromList(ids);
+};
 $('logout').onclick = () => { sessionStorage.removeItem('jkpCode'); location.reload(); };
 $('day').value = $('date').min = today();
 $('day').onchange = draw;
